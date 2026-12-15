@@ -1,0 +1,9 @@
+# the transcript and every run contain the operator's private history
+corpus/
+runs/
+answers/
+.env
+*.db
+__pycache__/
+*.pyc
+.venv/

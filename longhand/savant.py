@@ -96,7 +96,10 @@ class Savant:
                 except Exception:
                     pass
                 last = f"HTTP {e.code}: {detail}"
-                if e.code in (429, 500, 502, 503, 504) and attempt < retries:
+                if e.code == 429 and attempt < retries:
+                    time.sleep(15 * attempt)
+                    continue
+                if e.code in (500, 502, 503, 504) and attempt < retries:
                     time.sleep(2 ** attempt)
                     continue
                 raise SavantError(last) from e

@@ -30,7 +30,7 @@ Then the corpus is built in two named tiers:
 
 ## Questions and checking
 
-`longhand.query_questions` does not invent answers and does not grade by vibes.
+`longhand.questions` does not invent answers and does not grade by vibes.
 
 - **scored** questions have a gold answer computed from the transcript itself, so it cannot drift from the data: session count, busiest month, longest gap, the most repeated sentence and its count, count before a date, distinct days in a month, quietest month, sessions with no human turn, the first human turn.
 - **cited** questions ask for a finding ("where did I tell the agent to stop doing something, and got curt about it?"). An answer passes only if it names a session id that exists in the transcript **and** quotes a span of at least three words that is verbatim in that session's text. A fabricated quote fails.
@@ -55,9 +55,41 @@ SUBQ_BASE_URL=https://api.subq.ai/v1
 SUBQ_MODEL=subq-savant-1.4
 ```
 
-## Results
+## Results — run 16 December 2026, 09:00–09:28 SAST
 
-RESULTS_PLACEHOLDER
+11 questions, the same system prompt, the same model (`subq-savant-1.4`), the same graders. Only the evidence changes. Raw rows (answers, citations, usage) are in `runs/bench_final.jsonl` — gitignored, because the answers quote my history.
+
+| mode | what the model sees | prompt tokens / question | passed | median s |
+|---|---|---|---|---|
+| retrieval | BM25 top-8 passages | 5,424 (mean) | 2 / 10 | 27.7 |
+| voice | the whole voice tier in one request | 826,818 (mean) | 6 / 11 | 67.6 |
+| record | the whole record tier in one request | 2,566,484 (mean) | 4 / 11 | 109.5 |
+
+One retrieval question did not run before the deadline, and two record questions failed on infrastructure (one `429 concurrent input tokens`, one dropped connection). Both are counted as fails, not hidden.
+
+| question | retrieval | voice | record |
+|---|---|---|---|
+| longest gap with no session | fail | pass | pass |
+| first human turn and its date | fail | pass | pass |
+| days worked in July 2026 | fail | pass | fail |
+| quietest month and its count | — | pass | pass |
+| request I stopped / undid (cited) | pass | pass | fail |
+| request I made twice (cited) | pass | pass | pass |
+| total sessions and busiest month | fail | fail | fail |
+| most repeated sentence and its count | fail | fail | error |
+| sessions before August 2026 | fail | fail | fail |
+| sessions with no human turn | fail | fail | error |
+| what I spent the most sessions on (cited) | fail | fail | fail |
+
+What the run says, without dressing it up:
+
+- **The whole history is usable in one request.** 2,566,484 tokens went into a single Savant call and came back answered in a median 109 seconds.
+- **Retrieval cannot answer the counting and absence questions.** Every one of them failed: "not contained in the passages", or a guess ("8 sessions; busiest month 2026-12"). The two it passed were citation questions, where a top-8 chunk happened to hold the quote.
+- **Reading everything is not a guarantee.** Counting 753 sessions out of 2.57M tokens stayed hard: the voice tier answered 739, the record tier ~950 (tool outputs quote `# Session` header lines). "Before August" was 305 vs gold 306 in voice — one session apart, and scored a fail.
+- **The record tier scored below the voice tier**, and two of its eleven never got a fair try. More context was not monotonically better; truncating tool outputs also cut the verbatim quote that one cited answer needed.
+- **The citation checker earned its keep.** A record-tier answer quoted my words back to me for a "stop that" finding; the verifier found the sentence was not verbatim in the transcript and failed it.
+
+Cost of the whole run: 32.2M prompt tokens and 190K completion tokens — about $3.30 of credit.
 
 ## Limits, honestly
 

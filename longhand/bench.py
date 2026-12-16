@@ -105,7 +105,7 @@ def run(modes: list[str], out: str, corpus: str | None = None, voice: str | None
     def one(job):
         t0 = time.monotonic()
         try:
-            rep = client.chat(job["system"], job["user"], max_tokens=4000)
+            rep = client.chat(job["system"], job["user"], max_tokens=32000)
             parsed, ok_json = _parse_json(rep.text)
             answer = str(parsed.get("answer", ""))
             passed, detail = grade(job, answer, corpus_text, q_by_id)

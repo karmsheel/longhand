@@ -2,7 +2,7 @@
 
 **Ask your whole agent history in one request.**
 
-My Hermes agent has worked for me since May 2026: 754 sessions, 48,860 messages, 94.8 million characters of what I asked, what it answered, what it ran and what came back. That is about 25 million tokens. Longhand renders that into one readable transcript and puts the whole thing — 2.24 million tokens — in a single request to SubQ Savant, then answers questions that need the whole record.
+My Hermes agent has worked for me since May 2026: 1,215 sessions on disk, 48,860 messages, 94.8 million characters of what I asked, what it answered, what it ran and what came back. 753 of those sessions are work between the two of us; 40 more are a FireRed game bot talking to itself. That is about 25 million tokens. Longhand renders the 753 into one readable transcript and puts the whole thing — 2,566,484 tokens — in a single request to SubQ Savant, then answers questions that need the whole record.
 
 The entry is the ablation: the same question set, the same model, the same prompt shape — against BM25 retrieval over the same corpus. Longhand shows where retrieval cannot go, and what a 4M-token window does about it.
 

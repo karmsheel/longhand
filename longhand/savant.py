@@ -1,11 +1,13 @@
 """Thin client for SubQ Savant (OpenAI-compatible Chat Completions).
 
-Stdlib only: urllib. One request = one prompt, with room to retry on 429/5xx.
+Stdlib only: urllib. Supports both buffered JSON and SSE streaming (`stream=True`)
+so multi-million-token requests stay alive past reverse-proxy idle timeouts.
 The API key is read from SUBQ_API_KEY; the base URL and model can be overridden
 for an OpenAI-compatible proxy the operator already pays for.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -36,16 +38,47 @@ def _var(name: str) -> str:
     if v:
         return v
     if os.path.exists(KEY_FILE):
-        for line in open(KEY_FILE, encoding="utf-8"):
-            line = line.strip()
-            if line.startswith("export "):
-                line = line[7:]
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, val = line.partition("=")
-            if k.strip() == name:
-                return val.strip().strip('"').strip("'")
+        with open(KEY_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:]
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, val = line.partition("=")
+                if k.strip() == name:
+                    return val.strip().strip('"').strip("'")
     return ""
+
+
+def _read_sse(resp) -> tuple[str, dict, str | None]:
+    """Accumulate OpenAI-compatible Server-Sent Events stream into (text, usage, finish_reason)."""
+    chunks: list[str] = []
+    usage: dict = {}
+    finish_reason: str | None = None
+    for raw in resp:
+        line = raw.decode("utf-8", errors="replace").strip()
+        if not line or not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            break
+        try:
+            ev = json.loads(payload)
+        except Exception:
+            continue
+        if isinstance(ev.get("usage"), dict) and ev["usage"]:
+            usage = ev["usage"]
+        choices = ev.get("choices") or []
+        if choices:
+            c0 = choices[0]
+            if c0.get("finish_reason"):
+                finish_reason = c0["finish_reason"]
+            delta = c0.get("delta") or {}
+            content = delta.get("content")
+            if content:
+                chunks.append(content)
+    return "".join(chunks), usage, finish_reason
 
 
 class Savant:
@@ -59,8 +92,9 @@ class Savant:
         self.timeout = timeout
 
     def chat(self, system: str, user: str, max_tokens: int = 8000,
-             temperature: float | None = None, retries: int = 3) -> Reply:
-        body = {
+             temperature: float | None = None, retries: int = 3,
+             stream: bool = False, reasoning_effort: str | None = None) -> Reply:
+        body: dict = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
@@ -70,6 +104,11 @@ class Savant:
         }
         if temperature is not None:
             body["temperature"] = temperature
+        if reasoning_effort is not None:
+            body["reasoning_effort"] = reasoning_effort
+        if stream:
+            body["stream"] = True
+            body["stream_options"] = {"include_usage": True}
         data = json.dumps(body).encode("utf-8")
         headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
         last = None
@@ -78,14 +117,19 @@ class Savant:
             req = urllib.request.Request(self.base + "/chat/completions", data=data, headers=headers, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                    js = json.loads(r.read().decode("utf-8"))
-                choice = (js.get("choices") or [{}])[0]
-                msg = choice.get("message") or {}
-                text = msg.get("content") or ""
+                    if stream:
+                        text, usage, finish_reason = _read_sse(r)
+                    else:
+                        js = json.loads(r.read().decode("utf-8"))
+                        choice = (js.get("choices") or [{}])[0]
+                        msg = choice.get("message") or {}
+                        text = msg.get("content") or ""
+                        usage = js.get("usage") or {}
+                        finish_reason = choice.get("finish_reason")
                 return Reply(
                     text=text,
-                    usage=js.get("usage") or {},
-                    finish_reason=choice.get("finish_reason"),
+                    usage=usage,
+                    finish_reason=finish_reason,
                     seconds=round(time.monotonic() - t0, 1),
                     attempts=attempt,
                 )
@@ -103,7 +147,7 @@ class Savant:
                     time.sleep(2 ** attempt)
                     continue
                 raise SavantError(last) from e
-            except (urllib.error.URLError, TimeoutError) as e:
+            except (urllib.error.URLError, TimeoutError, http.client.HTTPException, ConnectionError) as e:
                 last = f"{type(e).__name__}: {e}"
                 if attempt < retries:
                     time.sleep(2 ** attempt)
